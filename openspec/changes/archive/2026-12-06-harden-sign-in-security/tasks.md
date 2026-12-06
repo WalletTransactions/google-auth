@@ -7,9 +7,9 @@
 ## 2. Связки Telegram
 
 - [x] 2.1 `repo::delete_all_telegram_links`; вызвать из `auth::claim_password_account` и `POST /admin/users/{id}/password`; проверить интеграционным `it_claim_takes_squatted_account_and_revokes_sessions` на временных Postgres+Redis
-- [ ] 2.2 На test: `curl '…/auth/google/callback?error=%3Cb%3Ex'` — на странице `&lt;b&gt;x`, не жирный текст; сброс пароля админом пользователю с привязанным ботом — бот просит привязать заново
+- [x] 2.2 На test: `curl '…/auth/google/callback?error=%3Cb%3Ex'` — на странице `&lt;b&gt;x`, не жирный текст; сброс пароля админом пользователю с привязанным ботом — бот просит привязать заново
 
 ## 3. Спеки
 
 - [x] 3.1 `openspec validate harden-sign-in-security --strict`
-- [ ] 3.2 Архивировать change после проверки на test
+- [x] 3.2 Архивировать change после проверки на test
