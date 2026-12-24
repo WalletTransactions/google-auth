@@ -1,7 +1,5 @@
 #include "google.hpp"
 
-#include <random>
-
 #include "auth.hpp"
 #include "nlohmann/json.hpp"
 #include "pages.hpp"
@@ -22,13 +20,13 @@ namespace {
 constexpr const char* kHtmlContentType = "text/html; charset=utf-8";
 
 std::string random_string(size_t len) {
-    static const char charset[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    static thread_local std::mt19937 rng{std::random_device{}()};
-    std::uniform_int_distribution<size_t> dist(0, sizeof(charset) - 2); // без '\0'
-
-    std::string out(len, '\0');
-    for (auto& c : out) c = charset[dist(rng)];
+    // Непредсказуемые секреты: state (CSRF), PKCE code_verifier, confirm_token
+    // подтверждения регистрации, мобильный nonce. Источник — CSPRNG
+    // (crypto::random_bytes), не mt19937 (issue #36, CWE-338). base64url даёт
+    // URL-безопасный алфавит [A-Za-z0-9_-], валидный и для PKCE code_verifier;
+    // len случайных байт -> не меньше len символов base64url, обрезаем до len.
+    std::string out = b64::encode(crypto::random_bytes(len));
+    out.resize(len);
     return out;
 }
 
