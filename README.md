@@ -30,7 +30,7 @@ REST — теперь выделен в отдельный сервис со с�
 - **OpenSSL** (dev-пакет с заголовками).
 - **PostgreSQL** (клиентская библиотека `libpq` + заголовки — под `users`, см. `db.hpp`/`repo.hpp`). Сам сервер Postgres, разумеется, тоже нужен, но не обязательно на этой же машине — только строка подключения в `DATABASE_URL`.
 - **Redis** — сам сервер (не обязательно на этой же машине, см. `REDIS_HOST`/`REDIS_PORT` ниже), под активные access-токены (см. `redis_client.hpp`/`repo.hpp` и «Персистентность» ниже). Клиентской библиотеки НЕ требуется — протокол (RESP) реализован вручную поверх голых сокетов в `src/redis_client.cpp` (три нужные команды — `SET..EX`/`EXISTS`/`DEL` — не повод тащить hiredis отдельной зависимостью, тем более без внятного пути её установки под Windows-сборку вне Docker).
-- `third_party/httplib.h` ([cpp-httplib](https://github.com/yhirose/cpp-httplib) v0.53.1) и `third_party/nlohmann/json.hpp` ([nlohmann/json](https://github.com/nlohmann/json) v3.12.0) — уже лежат в репозитории как одиночные заголовочные файлы, ничего дополнительно ставить не нужно.
+- `third_party/httplib.h` ([cpp-httplib](https://github.com/yhirose/cpp-httplib) v0.72.0) и `third_party/nlohmann/json.hpp` ([nlohmann/json](https://github.com/nlohmann/json) v3.12.0) — уже лежат в репозитории как одиночные заголовочные файлы, ничего дополнительно ставить не нужно.
 
 Никакого vcpkg/Conan — только `find_package()` на системные библиотеки (OpenSSL, PostgreSQL). JWT, base64url, SHA-256/HMAC/RSA-verify, UUID, клиент Redis — реализованы вручную поверх OpenSSL/сокетов и nlohmann::json (см. `src/util/`, `src/redis_client.*`), чтобы не тащить отдельные библиотеки ради небольшого объёма кода.
 
