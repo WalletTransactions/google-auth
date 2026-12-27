@@ -271,6 +271,9 @@ namespace {
 std::string refresh_token_key(const std::string& token_hash) {
     return "refresh_token:" + token_hash;
 }
+std::string spent_refresh_token_key(const std::string& token_hash) {
+    return "refresh_token:spent:" + token_hash;
+}
 std::string access_token_key(const std::string& token_hash) {
     return "access_token:" + token_hash;
 }
@@ -307,13 +310,14 @@ std::optional<uint64_t> key_expires_at(redis::Client& redis, const std::string& 
 // access_token_hash — отсутствие любого из них молча даёт пустую строку,
 // а не бросает исключение.
 void fill_session_fields(const std::string& raw, DeviceInfo& device, std::string& access_token_hash,
-                         std::optional<uint64_t>* issued_at = nullptr) {
+                         std::string& family_id, std::optional<uint64_t>* issued_at = nullptr) {
     try {
         json value = json::parse(raw);
         device.device_id = value.value("device_id", std::string{});
         device.device_name = value.value("device_name", std::string{});
         device.platform = value.value("platform", std::string{});
         access_token_hash = value.value("access_token_hash", std::string{});
+        family_id = value.value("family_id", std::string{});
         // issued_at — с change add-mcp-personal-tokens; у старых записей нет.
         if (issued_at != nullptr && value.contains("issued_at") && value.at("issued_at").is_number_unsigned()) {
             *issued_at = value.at("issued_at").get<uint64_t>();
@@ -327,7 +331,8 @@ SessionSummary refresh_session(redis::Client& redis, const std::string& hash, co
     SessionSummary session;
     session.token_hash = hash;
     session.kind = SessionKind::Refresh;
-    fill_session_fields(raw, session.device, session.access_token_hash, &session.last_used_at);
+    fill_session_fields(raw, session.device, session.access_token_hash, session.family_id,
+                        &session.last_used_at);
     session.expires_at = key_expires_at(redis, refresh_token_key(hash));
     return session;
 }
@@ -372,7 +377,8 @@ void for_each_session(redis::Client& redis, const std::string& user_id,
 
 void store_refresh_token(redis::Client& redis, const std::string& token_hash,
                           const std::string& user_id, const DeviceInfo& device,
-                          const std::string& access_token_hash, uint64_t ttl_secs) {
+                          const std::string& access_token_hash, const std::string& family_id,
+                          uint64_t ttl_secs) {
     // JSON, а не голый user_id — см. комментарий в repo.hpp. Пустые поля
     // DeviceInfo просто лягут в JSON пустыми строками, take_refresh_token их
     // так и вернёт (браузерный вход отличим от мобильного по пустому
@@ -383,6 +389,7 @@ void store_refresh_token(redis::Client& redis, const std::string& token_hash,
         {"device_name", device.device_name},
         {"platform", device.platform},
         {"access_token_hash", access_token_hash},
+        {"family_id", family_id},
         // Момент выпуска — last_used_at сессии в GET /auth/devices (вход или
         // последний /auth/refresh). Старые записи без поля читаются как раньше.
         {"issued_at", timeutil::now_epoch()},
@@ -397,7 +404,8 @@ void store_refresh_token(redis::Client& redis, const std::string& token_hash,
 }
 
 std::optional<RefreshTokenOwner> take_refresh_token(redis::Client& redis, db::Database& db,
-                                                     const std::string& token_hash) {
+                                                     const std::string& token_hash,
+                                                     uint64_t spent_ttl_secs) {
     // GETDEL — атомарно и читает, и удаляет; Redis сам не отдаст то, что уже
     // истекло по TTL (в отличие от прежней Postgres-реализации, там
     // приходилось вручную сверять expires_at после DELETE). Хэш при этом
@@ -422,12 +430,30 @@ std::optional<RefreshTokenOwner> take_refresh_token(redis::Client& redis, db::Da
     } catch (const std::exception&) {
         user_id = *raw;
     }
-    fill_session_fields(*raw, device, access_token_hash);
+    std::string family_id;
+    fill_session_fields(*raw, device, access_token_hash, family_id);
     if (user_id.empty()) return std::nullopt;
+    if (family_id.empty()) family_id = uuidgen::v4();
+
+    json spent = {{"user_id", user_id}, {"family_id", family_id}, {"spent_at", timeutil::now_epoch()}};
+    redis.set_ex(spent_refresh_token_key(token_hash), spent.dump(), spent_ttl_secs);
 
     auto user = find_user_by_id(db, user_id);
     if (!user) return std::nullopt;
-    return RefreshTokenOwner{*user, device};
+    return RefreshTokenOwner{*user, device, family_id};
+}
+
+std::optional<SpentRefreshToken> find_spent_refresh_token(redis::Client& redis, const std::string& token_hash) {
+    auto raw = redis.get(spent_refresh_token_key(token_hash));
+    if (!raw) return std::nullopt;
+    json value = json::parse(*raw, nullptr, /*allow_exceptions=*/false);
+    if (!value.is_object()) return std::nullopt;
+    SpentRefreshToken spent;
+    spent.user_id = value.value("user_id", std::string{});
+    spent.family_id = value.value("family_id", std::string{});
+    spent.spent_at = value.value("spent_at", uint64_t{0});
+    if (spent.user_id.empty() || spent.family_id.empty()) return std::nullopt;
+    return spent;
 }
 
 void revoke_refresh_token(redis::Client& redis, const std::string& token_hash) {

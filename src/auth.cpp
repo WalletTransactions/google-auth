@@ -92,6 +92,27 @@ std::string hash_token(const std::string& token) {
     return b64::encode(crypto::sha256(token));
 }
 
+int revoke_family(AppState& state, const repo::SpentRefreshToken& spent) {
+    return repo::revoke_user_sessions_if(*state.redis, spent.user_id, [&spent](const repo::SessionSummary& s) {
+        return s.kind == repo::SessionKind::Refresh && s.family_id == spent.family_id;
+    });
+}
+
+// Предъявлен токен, которого нет среди живых: если он уже был потрачен — это
+// либо гонка двух вкладок (в пределах grace), либо украденная копия.
+void handle_refresh_reuse(AppState& state, const std::string& token_hash) {
+    auto spent = repo::find_spent_refresh_token(*state.redis, token_hash);
+    if (!spent) return;
+    applog::set_user(spent->user_id);
+    const char* outcome = "grace";
+    if (timeutil::now_epoch() >= spent->spent_at + state.refresh_reuse_grace_secs) {
+        outcome = revoke_family(state, *spent) > 0 ? "revoked" : "no_session";
+    }
+    applog::warn("spent refresh token presented again", {{"event", "refresh_reuse"}, {"outcome", outcome}});
+    metrics::inc_counter("refresh_reuse_total", "Повторы потраченного refresh-токена по результату.", "outcome",
+                         outcome);
+}
+
 std::string issue_access_token(const crypto::RsaSigningKey& key, const UserRecord& user,
                                 const DeviceInfo& device, uint64_t ttl_secs) {
     uint64_t now = timeutil::now_epoch();
@@ -196,7 +217,8 @@ std::optional<UserRecord> claim_password_account(AppState& state, const std::str
     return linked;
 }
 
-TokenPair issue_tokens(AppState& state, const UserRecord& user, const DeviceInfo& device) {
+TokenPair issue_tokens(AppState& state, const UserRecord& user, const DeviceInfo& device,
+                       const std::string& family_id) {
     TokenPair pair;
     pair.access_token =
         issue_access_token(*state.jwt_signing_key, user, device, state.access_token_ttl_secs);
@@ -243,7 +265,8 @@ TokenPair issue_tokens(AppState& state, const UserRecord& user, const DeviceInfo
     // access-токены пользователя при отзыве одной сессии (см. её README).
     std::string access_hash = hash_token(pair.access_token);
     repo::store_refresh_token(*state.redis, hash_token(pair.refresh_token), user.id, device,
-                               access_hash, state.refresh_token_ttl_secs);
+                               access_hash, family_id.empty() ? uuidgen::v4() : family_id,
+                               state.refresh_token_ttl_secs);
     // authenticate() ниже проверяет access-токен в Redis ДОПОЛНИТЕЛЬНО к
     // подписи/exp, а /auth/logout может удалить эту запись раньше срока.
     repo::store_access_token(*state.redis, access_hash, user.id, state.access_token_ttl_secs);
@@ -259,13 +282,18 @@ std::optional<TokenPair> rotate_refresh_token(AppState& state,
     // же токена (например, украденной копии) уже ничего не найдёт. Заодно
     // возвращает устройство, которому был выпущен старый токен (см.
     // DeviceInfo) — переносим его на новую пару без изменений.
-    auto owner = repo::take_refresh_token(*state.redis, *state.db_pool->acquire(), hash_token(refresh_token_plaintext));
-    if (!owner) return std::nullopt;
+    std::string token_hash = hash_token(refresh_token_plaintext);
+    auto owner = repo::take_refresh_token(*state.redis, *state.db_pool->acquire(), token_hash,
+                                          state.refresh_token_ttl_secs);
+    if (!owner) {
+        handle_refresh_reuse(state, token_hash);
+        return std::nullopt;
+    }
     // Этот путь не идёт через authenticate() (предъявляется refresh-, не
     // access-токен) — user_id не выставился бы сам, делаем явно.
     applog::set_user(owner->user.id);
     ensure_browser_device_id(owner->device);
-    return issue_tokens(state, owner->user, owner->device);
+    return issue_tokens(state, owner->user, owner->device, owner->family_id);
 }
 
 void ensure_browser_device_id(DeviceInfo& device) {
@@ -273,7 +301,9 @@ void ensure_browser_device_id(DeviceInfo& device) {
 }
 
 void revoke_refresh_token(AppState& state, const std::string& refresh_token_plaintext) {
-    repo::revoke_refresh_token(*state.redis, hash_token(refresh_token_plaintext));
+    std::string token_hash = hash_token(refresh_token_plaintext);
+    repo::revoke_refresh_token(*state.redis, token_hash);
+    if (auto spent = repo::find_spent_refresh_token(*state.redis, token_hash)) revoke_family(state, *spent);
 }
 
 std::optional<AuthUser> authenticate(const httplib::Request& req, AppState& state) {
