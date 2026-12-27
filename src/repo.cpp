@@ -24,6 +24,7 @@ UserRecord row_to_user(const db::Row& row) {
     u.role = role_from_id(static_cast<int16_t>(std::stoi(row.fields.at(6))));
     u.created_at = row.fields.at(7);
     u.last_login_at = row.fields.at(8); // "" — ни разу не логинился после появления этой колонки
+    u.claimed_at = std::stoll(row.fields.at(9));
     return u;
 }
 
@@ -54,7 +55,8 @@ UserRecord upsert_user(db::Database& db, const std::string& google_sub, const st
         "ON CONFLICT (google_sub) DO UPDATE SET "
         "  email = EXCLUDED.email, email_verified = EXCLUDED.email_verified, "
         "  name = EXCLUDED.name, picture = EXCLUDED.picture, last_login_at = now() "
-        "RETURNING id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at",
+        "RETURNING id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at, "
+        "COALESCE(EXTRACT(EPOCH FROM claimed_at)::bigint, 0)",
         {uuidgen::v4(), google_sub, email, email_verified ? "true" : "false", name, picture,
          std::to_string(to_role_id(role))});
     return row_to_user(res.rows.at(0));
@@ -62,7 +64,8 @@ UserRecord upsert_user(db::Database& db, const std::string& google_sub, const st
 
 std::optional<UserRecord> find_user_by_id(db::Database& db, const std::string& id) {
     auto res = db.exec(
-        "SELECT id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at "
+        "SELECT id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at, "
+        "COALESCE(EXTRACT(EPOCH FROM claimed_at)::bigint, 0) "
         "FROM users WHERE id = $1",
         {id});
     if (res.rows.empty()) return std::nullopt;
@@ -71,7 +74,8 @@ std::optional<UserRecord> find_user_by_id(db::Database& db, const std::string& i
 
 std::optional<UserRecord> find_user_by_google_sub(db::Database& db, const std::string& google_sub) {
     auto res = db.exec(
-        "SELECT id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at "
+        "SELECT id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at, "
+        "COALESCE(EXTRACT(EPOCH FROM claimed_at)::bigint, 0) "
         "FROM users WHERE google_sub = $1",
         {google_sub});
     if (res.rows.empty()) return std::nullopt;
@@ -85,13 +89,14 @@ void delete_user(db::Database& db, const std::string& id) {
 namespace {
 
 constexpr const char* kUserColumns =
-    "id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at";
+    "id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at, "
+        "COALESCE(EXTRACT(EPOCH FROM claimed_at)::bigint, 0)";
 
 // Те же колонки с префиксом таблицы — для запросов, где users соединён с
 // чем-то ещё или используется под алиасом.
 constexpr const char* kUserColumnsU =
     "u.id, u.google_sub, u.email, u.email_verified, u.name, u.picture, u.role_id, u.created_at, "
-    "u.last_login_at";
+    "u.last_login_at, COALESCE(EXTRACT(EPOCH FROM u.claimed_at)::bigint, 0)";
 
 } // namespace
 
@@ -182,9 +187,10 @@ std::optional<UserRecord> link_google_sub(db::Database& db, const std::string& u
         "              AND EXISTS (SELECT 1 FROM users WHERE id = $1 AND google_sub IS NULL "
         "                          AND email_verified = false)) "
         "UPDATE users SET google_sub = $2, email_verified = true, "
-        "  name = CASE WHEN $3 = '' THEN name ELSE $3 END, picture = $4, last_login_at = now() "
+        "  name = CASE WHEN $3 = '' THEN name ELSE $3 END, picture = $4, last_login_at = now(), claimed_at = now() "
         "WHERE id = $1 AND google_sub IS NULL AND email_verified = false "
-        "RETURNING id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at",
+        "RETURNING id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at, "
+        "COALESCE(EXTRACT(EPOCH FROM claimed_at)::bigint, 0)",
         {user_id, google_sub, name, picture});
     if (res.rows.empty()) return std::nullopt;
     return row_to_user(res.rows[0]);
@@ -257,7 +263,8 @@ std::optional<TelegramLink> delete_telegram_link_by_tg(db::Database& db, const s
 
 std::vector<UserRecord> list_users(db::Database& db) {
     auto res = db.exec(
-        "SELECT id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at "
+        "SELECT id, google_sub, email, email_verified, name, picture, role_id, created_at, last_login_at, "
+        "COALESCE(EXTRACT(EPOCH FROM claimed_at)::bigint, 0) "
         "FROM users ORDER BY email");
     std::vector<UserRecord> out;
     out.reserve(res.rows.size());

@@ -136,6 +136,7 @@ std::string issue_access_token(const crypto::RsaSigningKey& key, const UserRecor
     // урезанный токен бота появится вместе с POST /internal/telegram/token
     // (шаг 4), до тех пор бот ходит с обычным токеном устройства.
     token_claims::add_user_claims(payload);
+    token_claims::add_claimed_at(payload, user.claimed_at);
     return jwt::sign_rs256(payload, key);
 }
 
@@ -208,6 +209,7 @@ std::optional<UserRecord> claim_password_account(AppState& state, const std::str
     // (в том числе MCP-токены) — иначе захватчик продолжил бы пользоваться ими.
     // Связки Telegram живут в Postgres, а не в Redis: без их удаления чат
     // захватчика, привязанный до claim, получал бы токены бота к данным владельца.
+    // Доступ к леджеру снимет wallet-api по claim'у claimed_at (#37).
     repo::revoke_all_user_tokens(*state.redis, linked->id);
     repo::delete_all_telegram_links(*lease, linked->id);
     applog::warn("password account claimed by google",

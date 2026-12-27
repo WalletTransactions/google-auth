@@ -81,6 +81,11 @@ struct UserRecord {
     // логинившихся после — не выдумываем дату, которой не знаем.
     std::string last_login_at;
 
+    // Unix-секунды: когда аккаунт, заведённый по паролю, забрал владелец почты
+    // через Google (auth::claim_password_account). 0 — не было. Уходит в токены
+    // claim'ом claimed_at (token_claims::add_claimed_at).
+    int64_t claimed_at = 0;
+
     // Вычисляется из ADMIN_EMAILS/SUPPORT_EMAILS (см. AppState) только один
     // раз — при первом логине этого пользователя (см.
     // repo::upsert_user — role_id не трогается при повторных логинах уже

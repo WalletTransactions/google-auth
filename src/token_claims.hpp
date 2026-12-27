@@ -52,6 +52,12 @@ inline void add_user_claims(nlohmann::json& payload) {
     payload["scope"] = kScopeUser;
 }
 
+// Аккаунт забрал владелец почты (UserRecord::claimed_at): по этому claim'у
+// wallet-api снимает доступ к леджеру, розданный до захвата (#37).
+inline void add_claimed_at(nlohmann::json& payload, int64_t claimed_at) {
+    if (claimed_at > 0) payload["claimed_at"] = claimed_at;
+}
+
 // Токен Telegram-бота для пользователя (POST /internal/telegram/token,
 // TODO_telegram_tokens.md, шаг 4). google-auth в aud нет: украденным токеном
 // бота не посмотреть и не отозвать устройства, не выпустить код связывания,
