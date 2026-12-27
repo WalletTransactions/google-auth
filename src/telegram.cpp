@@ -262,6 +262,10 @@ void handle_token(AppState& state, const httplib::Request& req, httplib::Respons
         {"platform", "telegram"},
     };
     token_claims::add_telegram_bot_claims(payload);
+    // Бот пишет в wallet-api и может опередить веб — claim нужен и ему.
+    if (auto user = repo::find_user_by_id(*state.db_pool->acquire(), link->user_id)) {
+        token_claims::add_claimed_at(payload, user->claimed_at);
+    }
 
     json out = {
         {"access_token", jwt::sign_rs256(payload, *state.jwt_signing_key)},

@@ -8,6 +8,8 @@
 #include "passwords.hpp"
 #include "repo.hpp"
 #include "test_framework.hpp"
+#include "nlohmann/json.hpp"
+#include "util/base64.hpp"
 #include "util/uuid.hpp"
 
 namespace {
@@ -16,6 +18,12 @@ constexpr int kIter = 1000;
 
 std::string unique_email(const char* tag) {
     return std::string(tag) + "-" + uuidgen::v4().substr(0, 8) + "@claim.example.com";
+}
+
+int64_t token_claimed_at(const std::string& jwt) {
+    auto begin = jwt.find('.') + 1;
+    auto raw = b64::decode(jwt.substr(begin, jwt.find('.', begin) - begin));
+    return nlohmann::json::parse(std::string(raw.begin(), raw.end())).value("claimed_at", int64_t{0});
 }
 
 std::string new_sub() { return "claim-sub-" + uuidgen::v4(); }
@@ -59,6 +67,16 @@ TEST(it_claim_takes_squatted_account_and_revokes_sessions) {
     CHECK_EQ(claimed->name, std::string("Владелец"));
     // Спека: привязка Google к парольной записи роль не меняет и автоматически не повышает.
     CHECK(claimed->role == Role::User);
+
+    // Момент захвата — в токене, и переживает ротацию и повторный вход (#37).
+    CHECK(claimed->claimed_at > 0);
+    CHECK_EQ(token_claimed_at(auth::issue_tokens(state, *squatter, web_device()).access_token), int64_t{0});
+    auth::TokenPair owner = auth::issue_tokens(state, *claimed, web_device());
+    CHECK_EQ(token_claimed_at(owner.access_token), claimed->claimed_at);
+    auto rotated = auth::rotate_refresh_token(state, owner.refresh_token);
+    REQUIRE(rotated.has_value());
+    CHECK_EQ(token_claimed_at(rotated->access_token), claimed->claimed_at);
+    CHECK_EQ(auth::get_or_create_user(state, sub, email, true, "Владелец", "").claimed_at, claimed->claimed_at);
 
     // Пароль захватчика удалён, его сессия отозвана.
     CHECK(!repo::find_password(*state.db_pool->acquire(), squatter->id).has_value());
