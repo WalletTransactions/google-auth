@@ -144,7 +144,8 @@ size_t delete_all_telegram_links(db::Database& db, const std::string& user_id);
 // ЭТОЙ сессии, а не только "по совпадению device_id".
 void store_refresh_token(redis::Client& redis, const std::string& token_hash,
                           const std::string& user_id, const DeviceInfo& device,
-                          const std::string& access_token_hash, uint64_t ttl_secs);
+                          const std::string& access_token_hash, const std::string& family_id,
+                          uint64_t ttl_secs);
 
 // GETDEL — атомарно читает И удаляет запись ОДНОЙ командой (взамен
 // "DELETE ... RETURNING" в прежней Postgres-реализации): токен одноразовый,
@@ -160,10 +161,28 @@ void store_refresh_token(redis::Client& redis, const std::string& token_hash,
 struct RefreshTokenOwner {
     UserRecord user;
     DeviceInfo device;
+    std::string family_id;
 };
 
+// Цепочка (family_id) — все refresh-токены одного входа: ротация переносит её
+// на новую пару. Не device_id: у телефона он один на все входы, и повтор
+// токена из старого входа гасил бы новую сессию. Записи без family_id
+// (выпущены до google-auth#38) получают её при первой ротации.
+//
+// Потраченный токен оставляет метку refresh_token:spent:<hash> на
+// spent_ttl_secs — по ней find_spent_refresh_token узнаёт повтор. Префикс
+// refresh_token: — чтобы метка попадала под ACL Redis; с ключом токена она не
+// совпадёт, в base64url-хэше нет двоеточия.
 std::optional<RefreshTokenOwner> take_refresh_token(redis::Client& redis, db::Database& db,
-                                                     const std::string& token_hash);
+                                                     const std::string& token_hash,
+                                                     uint64_t spent_ttl_secs);
+
+struct SpentRefreshToken {
+    std::string user_id;
+    std::string family_id;
+    uint64_t spent_at = 0; // unix-секунды
+};
+std::optional<SpentRefreshToken> find_spent_refresh_token(redis::Client& redis, const std::string& token_hash);
 
 void revoke_refresh_token(redis::Client& redis, const std::string& token_hash);
 
@@ -241,6 +260,9 @@ struct SessionSummary {
     // отдаётся — чисто внутренняя связка для revoke_user_sessions_if.
     // У MCP-сессии всегда пусто: парного access-токена у неё нет.
     std::string access_token_hash;
+    // Цепочка refresh-токенов (см. take_refresh_token). Пусто у MCP и у
+    // записей до google-auth#38.
+    std::string family_id;
     SessionKind kind = SessionKind::Refresh;
     // Unix-секунды. Refresh: момент выпуска текущего refresh-токена (поле
     // issued_at значения; у записей до его появления — nullopt). MCP: момент

@@ -13,9 +13,7 @@
 
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -24,6 +22,7 @@
 #include "db.hpp"
 #include "internal_identity.hpp"
 #include "redis_client.hpp"
+#include "ttl_store.hpp"
 #include "types.hpp"
 #include "util/crypto.hpp"
 
@@ -101,24 +100,21 @@ struct AppState {
     // Windows/Linux этого достаточно). См. README про CA_BUNDLE_PATH.
     std::string ca_bundle_path;
 
-    std::mutex pending_mutex;
-    std::unordered_map<std::string, PendingLogin> pending; // csrf state -> {code_verifier, redirect_uri}
+    // Повтор уже потраченного refresh-токена позже этого срока гасит всю
+    // цепочку (auth::rotate_refresh_token). Раньше — просто 401: две вкладки
+    // могут честно прислать один токен почти одновременно.
+    uint64_t refresh_reuse_grace_secs = 30;
 
-    // Верифицированные Google-claims человека, которого ещё нет в users —
-    // ждут подтверждения на POST /auth/google/confirm-signup (см. google.cpp).
-    // В памяти, как и pending: рестарт сервиса просто отправит его логиниться
-    // заново, ничего не потеряно (аккаунт ещё не создан).
-    std::mutex pending_signups_mutex;
-    std::unordered_map<std::string, PendingSignup> pending_signups; // confirm token -> claims
-
-    // Мобильный вход (Credential Manager, см. google.cpp::handle_mobile_login):
-    // выданные, ещё не предъявленные nonce — POST /auth/nonce добавляет,
-    // успешный POST /auth/google/mobile удаляет. Тот же уровень строгости,
-    // что у pending/pending_signups выше: в памяти, без TTL — заброшенный
-    // на середине вход просто оставляет неиспользуемую строку, а не риск
-    // (nonce нельзя предъявить повторно, только один раз найти и стереть).
-    std::mutex issued_nonces_mutex;
-    std::unordered_set<std::string> issued_nonces;
+    // Незавершённые входы — в памяти, 15 минут и не больше 10000 записей
+    // каждого вида (ttl_store.hpp). Рестарт просто заставит начать вход заново:
+    // аккаунт до его завершения не создаётся.
+    TtlStore<PendingLogin> pending;          // csrf state -> {code_verifier, redirect_uri}
+    // Верифицированные Google-claims человека, которого ещё нет в users — ждут
+    // POST /auth/google/confirm-signup (см. google.cpp).
+    TtlStore<PendingSignup> pending_signups; // confirm token -> claims
+    // Мобильный вход (google.cpp::handle_mobile_login): выданные, ещё не
+    // предъявленные nonce. Значение не нужно, важен сам ключ.
+    TtlStore<bool> issued_nonces;
 
     // users/wallets/refresh_tokens — в Postgres, см. repo.hpp. Пул, а не
     // одна Database (2026-09-17, см. db.hpp::Pool, зачем) — google-auth

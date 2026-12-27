@@ -107,10 +107,7 @@ void handle_login(AppState& state, const httplib::Request& req, httplib::Respons
     std::string code_challenge = pkce_challenge(code_verifier);
     std::string redirect_uri = request_info::resolve_redirect_uri(state, req);
 
-    {
-        std::lock_guard<std::mutex> lock(state.pending_mutex);
-        state.pending[csrf_state] = PendingLogin{code_verifier, redirect_uri};
-    }
+    state.pending.put(csrf_state, PendingLogin{code_verifier, redirect_uri});
 
     std::string query = urlutil::build_query({
         {"client_id", state.google_client_id},
@@ -149,23 +146,17 @@ void handle_callback(AppState& state, const httplib::Request& req, httplib::Resp
     std::string code = req.get_param_value("code");
     std::string csrf_state = req.get_param_value("state");
 
-    std::string code_verifier;
-    std::string redirect_uri;
-    {
-        std::lock_guard<std::mutex> lock(state.pending_mutex);
-        auto it = state.pending.find(csrf_state);
-        if (it == state.pending.end()) {
-            res.set_content(
-                pages::error("Неизвестный или уже использованный state — возможная "
-                              "CSRF-атака либо повторный переход по старой ссылке. "
-                              "Начните вход заново."),
-                kHtmlContentType);
-            return;
-        }
-        code_verifier = it->second.code_verifier;
-        redirect_uri = it->second.redirect_uri;
-        state.pending.erase(it);
+    auto login = state.pending.take(csrf_state);
+    if (!login) {
+        res.set_content(
+            pages::error("Неизвестный или уже использованный state — возможная "
+                          "CSRF-атака либо повторный переход по старой ссылке. "
+                          "Начните вход заново."),
+            kHtmlContentType);
+        return;
     }
+    const std::string& code_verifier = login->code_verifier;
+    const std::string& redirect_uri = login->redirect_uri;
 
     httplib::Client token_client("https://oauth2.googleapis.com");
     configure_client(token_client, state);
@@ -270,10 +261,7 @@ void handle_verified_claims(AppState& state, const GoogleClaims& claims, const D
     pending.picture = claims.picture;
 
     std::string confirm_token = random_string(32);
-    {
-        std::lock_guard<std::mutex> lock(state.pending_signups_mutex);
-        state.pending_signups[confirm_token] = pending;
-    }
+    state.pending_signups.put(confirm_token, pending);
     res.set_content(pages::confirm_signup(pending, confirm_token), kHtmlContentType);
 }
 
@@ -283,18 +271,8 @@ void handle_confirm_signup(AppState& state, const httplib::Request& req, httplib
     applog::set_route("POST /auth/google/confirm-signup"); // литерал из register_routes ниже
     std::string confirm_token = req.get_param_value("token");
 
-    PendingSignup pending;
-    bool found = false;
-    {
-        std::lock_guard<std::mutex> lock(state.pending_signups_mutex);
-        auto it = state.pending_signups.find(confirm_token);
-        if (it != state.pending_signups.end()) {
-            pending = it->second;
-            found = true;
-            state.pending_signups.erase(it); // одноразовый
-        }
-    }
-    if (!found) {
+    auto pending = state.pending_signups.take(confirm_token); // одноразовый
+    if (!pending) {
         res.set_content(
             pages::error("Заявка на регистрацию не найдена или уже обработана — начните вход "
                           "заново."),
@@ -302,9 +280,9 @@ void handle_confirm_signup(AppState& state, const httplib::Request& req, httplib
         return;
     }
 
-    UserRecord user = auth::get_or_create_user(state, pending.google_sub, pending.email,
-                                                pending.email_verified, pending.name,
-                                                pending.picture);
+    UserRecord user = auth::get_or_create_user(state, pending->google_sub, pending->email,
+                                                pending->email_verified, pending->name,
+                                                pending->picture);
     applog::set_user(user.id); // см. комментарий у handle_mobile_login, тот же случай
     auth::TokenPair tokens = auth::issue_tokens(state, user, browser_device(req));
     auth::set_session_cookies(res, state, tokens);
@@ -325,10 +303,7 @@ void handle_nonce(AppState& state, const httplib::Request&, httplib::Response& r
     applog::set_route("POST /auth/nonce"); // литерал из register_routes ниже
     if (!google_enabled_or_403(state, res)) return;
     std::string nonce = random_string(32);
-    {
-        std::lock_guard<std::mutex> lock(state.issued_nonces_mutex);
-        state.issued_nonces.insert(nonce);
-    }
+    state.issued_nonces.put(nonce, true);
     res.set_content(json{{"nonce", nonce}}.dump(), "application/json");
 }
 
@@ -392,12 +367,8 @@ void handle_mobile_login(AppState& state, const httplib::Request& req, httplib::
 
     // Nonce обязателен для этого пути (в отличие от браузерного, где вместо
     // него от повтора защищает одноразовый code) и предъявляется РОВНО один
-    // раз — erase() по найденному ключу убирает его из набора сразу.
-    bool nonce_ok = false;
-    if (!claims->nonce.empty()) {
-        std::lock_guard<std::mutex> lock(state.issued_nonces_mutex);
-        nonce_ok = state.issued_nonces.erase(claims->nonce) > 0;
-    }
+    // раз — take() забирает найденный ключ сразу.
+    bool nonce_ok = !claims->nonce.empty() && state.issued_nonces.take(claims->nonce).has_value();
     if (!nonce_ok) {
         res.status = 401;
         res.set_content(

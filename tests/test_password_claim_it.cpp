@@ -2,49 +2,17 @@
 // забирает неподтверждённый парольный аккаунт» на живых Postgres и Redis.
 // Без TEST_DATABASE_URL и TEST_REDIS_HOST тесты пропускаются.
 #include <cstdlib>
-#include <iostream>
-#include <memory>
 
 #include "auth.hpp"
+#include "it_env.hpp"
 #include "passwords.hpp"
 #include "repo.hpp"
-#include "rsa_test_key.hpp"
 #include "test_framework.hpp"
 #include "util/uuid.hpp"
 
 namespace {
 
 constexpr int kIter = 1000;
-
-struct ItEnv {
-    TempRsaKeyFile key;
-    AppState state;
-};
-
-// nullptr — окружения для интеграционных тестов нет.
-ItEnv* it_env() {
-    static std::unique_ptr<ItEnv> env;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        const char* url = std::getenv("TEST_DATABASE_URL");
-        const char* redis_addr = std::getenv("TEST_REDIS_HOST");
-        if (url != nullptr && *url != '\0' && redis_addr != nullptr && *redis_addr != '\0') {
-            env = std::make_unique<ItEnv>();
-            env->state.jwt_signing_key = std::make_unique<crypto::RsaSigningKey>(env->key.path());
-            env->state.db_pool = std::make_unique<db::Pool>(url, 2);
-            std::string host = redis_addr;
-            int port = 6379;
-            auto colon = host.find(':');
-            if (colon != std::string::npos) {
-                port = std::stoi(host.substr(colon + 1));
-                host = host.substr(0, colon);
-            }
-            env->state.redis = std::make_unique<redis::Client>(host, port, "");
-        }
-    }
-    return env.get();
-}
 
 std::string unique_email(const char* tag) {
     return std::string(tag) + "-" + uuidgen::v4().substr(0, 8) + "@claim.example.com";
@@ -61,13 +29,6 @@ DeviceInfo web_device() {
 }
 
 } // namespace
-
-#define REQUIRE_ENV(var)                                                                        \
-    ItEnv* var = it_env();                                                                      \
-    if (var == nullptr) {                                                                       \
-        std::cerr << "  [SKIP] " << ::testing::current_test_name() << ": нет TEST_DATABASE_URL/TEST_REDIS_HOST\n"; \
-        return;                                                                                 \
-    }
 
 TEST(it_claim_takes_squatted_account_and_revokes_sessions) {
     REQUIRE_ENV(env);

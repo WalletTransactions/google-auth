@@ -32,6 +32,8 @@ add_executable(google_auth_tests
     test_request_info.cpp
     test_auth_limits.cpp
     test_password_claim_it.cpp
+    test_refresh_reuse_it.cpp
+    test_ttl_store.cpp
     test_net_tls.cpp
     test_internal_identity.cpp
     test_net_pool.cpp

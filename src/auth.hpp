@@ -88,7 +88,11 @@ struct TokenPair {
 // вход заполняет его сам (ensure_browser_device_id ниже). Непустой device.device_id дополнительно
 // попадает в сам access-JWT (claim "device_id") — см. issue_access_token в
 // auth.cpp и org/docs/TODO_mobile_sync.md, п. 1.2.
-TokenPair issue_tokens(AppState& state, const UserRecord& user, const DeviceInfo& device = {});
+//
+// family_id — цепочка refresh-токенов одного входа (repo.hpp). Пусто — новый
+// вход, цепочка начинается здесь; ротация передаёт прежнюю.
+TokenPair issue_tokens(AppState& state, const UserRecord& user, const DeviceInfo& device = {},
+                       const std::string& family_id = {});
 
 // Проверяет refresh-токен и, если он валиден и не истёк, атомарно ротирует
 // его: старый инвалидируется даже при последующей ошибке. nullopt — токен
@@ -96,6 +100,10 @@ TokenPair issue_tokens(AppState& state, const UserRecord& user, const DeviceInfo
 // которому был выпущен старый токен (см. DeviceInfo), переносится на новую
 // пару без изменений — иначе "какое это устройство" терялось бы уже на
 // первом рефреше.
+//
+// Повтор уже потраченного токена позже refresh_reuse_grace_secs значит, что
+// копия есть у двоих: гасится вся цепочка этого входа, у кого бы ни был живой
+// токен. Другие входы пользователя не страдают.
 std::optional<TokenPair> rotate_refresh_token(AppState& state,
                                                const std::string& refresh_token_plaintext);
 
@@ -107,6 +115,7 @@ std::optional<TokenPair> rotate_refresh_token(AppState& state,
 void ensure_browser_device_id(DeviceInfo& device);
 
 // Отзывает refresh-токен (logout). Не ошибка, если его и так нет в хранилище.
+// Если он уже потрачен (обменял кто-то другой), гасит живую сессию его цепочки.
 void revoke_refresh_token(AppState& state, const std::string& refresh_token_plaintext);
 
 // Выставляет обе cookie (session + refresh_token) под выданную пару токенов.
