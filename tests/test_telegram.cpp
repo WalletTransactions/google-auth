@@ -5,6 +5,8 @@
 // требует живого Redis — проверяется вживую, см. tests/README.md.
 #include "telegram.hpp"
 
+#include "service_secret.hpp"
+
 #include <thread>
 
 #include "httplib.h"
@@ -72,6 +74,26 @@ TEST(telegram_secret_matches) {
     CHECK(!telegram::detail::secret_matches("s3cret", ""));
     // Незаданный секрет не совпадает ни с чем, даже с пустым заголовком.
     CHECK(!telegram::detail::secret_matches("", ""));
+}
+
+TEST(telegram_secret_matches_hashed) {
+    // printf %s s3cret | sha256sum
+    const std::string hex = "1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0";
+    CHECK(telegram::detail::secret_matches("sha256:" + hex, "s3cret"));
+    CHECK(!telegram::detail::secret_matches("sha256:" + hex, "s3creT"));
+    CHECK(!telegram::detail::secret_matches("sha256:" + hex, ""));
+    // Утёкший хеш предъявить нельзя.
+    CHECK(!telegram::detail::secret_matches("sha256:" + hex, "sha256:" + hex));
+    CHECK(!telegram::detail::secret_matches("sha256:" + hex, hex));
+}
+
+TEST(service_secret_digest_format) {
+    std::string upper = "sha256:1EC1C26B50D5D3C58D9583181AF8076655FE00756BF7285940BA3670F99FCBA0";
+    CHECK(service_secret::digest(upper) == service_secret::digest("s3cret"));
+    CHECK_THROWS(service_secret::digest("sha256:"));
+    CHECK_THROWS(service_secret::digest("sha256:abc"));
+    CHECK_THROWS(service_secret::digest("sha256:" + std::string(63, 'a') + "g"));
+    CHECK_THROWS(service_secret::digest("sha256:" + std::string(66, 'a')));
 }
 
 // ---- is_mobile_login_platform (types.hpp) ----

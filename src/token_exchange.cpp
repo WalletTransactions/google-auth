@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "service_secret.hpp"
 #include "telegram.hpp"
 #include "token_claims.hpp"
 #include "util/jwt.hpp"
@@ -124,13 +125,19 @@ std::vector<std::pair<std::string, std::string>> parse_secrets(const std::string
         std::string name = trim(item.substr(0, eq));
         std::string secret = trim(item.substr(eq + 1));
         if (name.empty() || secret.empty()) throw std::invalid_argument(where + ": пустое имя или секрет");
+        std::vector<unsigned char> digest;
+        try {
+            digest = service_secret::digest(secret);
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument(where + ": " + e.what());
+        }
         if (!is_policy_actor(name)) {
             throw std::invalid_argument(where + ": неизвестный сервис '" + loggable(name) +
                                         "' (допустимы actor'ы из таблицы политики)");
         }
         for (const auto& [n, s] : out) {
             if (n == name) throw std::invalid_argument(where + ": сервис '" + name + "' указан дважды");
-            if (s == secret) throw std::invalid_argument(where + ": у '" + name + "' тот же секрет, что у '" + n + "'");
+            if (service_secret::digest(s) == digest) throw std::invalid_argument(where + ": у '" + name + "' тот же секрет, что у '" + n + "'");
         }
         out.emplace_back(name, secret);
     }

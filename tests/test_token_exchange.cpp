@@ -234,6 +234,10 @@ TEST(exchange_parse_secrets_garbage_is_startup_error) {
     CHECK_THROWS(token_exchange::detail::parse_secrets("wallet-api=a1"));             // не actor политики
     CHECK_THROWS(token_exchange::detail::parse_secrets("wallet-ai=a1,wallet-ai=a2")); // повтор
     CHECK_THROWS(token_exchange::detail::parse_secrets("wallet-ai=same,wallet-mcp=same"));
+    CHECK_THROWS(token_exchange::detail::parse_secrets("wallet-ai=sha256:abc")); // битый хеш
+    // Один секрет, у одного сервиса открытый, у другого хешем.
+    CHECK_THROWS(token_exchange::detail::parse_secrets(
+        "wallet-ai=s3cret,wallet-mcp=sha256:1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0"));
     // Текст ошибки секрета не содержит.
     try {
         token_exchange::detail::parse_secrets("wallet-ai=topsecret,wallet-ai=topsecret2");
@@ -250,6 +254,14 @@ TEST(exchange_identify_actor_by_secret) {
     CHECK(token_exchange::detail::identify_actor(s, "a2").empty());
     CHECK(token_exchange::detail::identify_actor(s, "").empty());
     CHECK(token_exchange::detail::identify_actor({}, "").empty());
+}
+
+TEST(exchange_identify_actor_by_hashed_secret) {
+    const std::string hash = "sha256:1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0"; // s3cret
+    auto s = token_exchange::detail::parse_secrets("wallet-ai=" + hash + ",wallet-mcp=m2");
+    CHECK_EQ(token_exchange::detail::identify_actor(s, "s3cret"), std::string("wallet-ai"));
+    CHECK_EQ(token_exchange::detail::identify_actor(s, "m2"), std::string("wallet-mcp"));
+    CHECK(token_exchange::detail::identify_actor(s, hash).empty());
 }
 
 // ---- parse_form() / error_body() ----
