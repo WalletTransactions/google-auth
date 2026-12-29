@@ -1,0 +1,2 @@
+- [x] 1.1 `service_secret.hpp`, сравнение, проверка при старте, тесты
+- [x] 1.2 README, `.env.example`

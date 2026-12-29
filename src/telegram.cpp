@@ -9,6 +9,7 @@
 #include "repo.hpp"
 #include "token_claims.hpp"
 #include "util/base64.hpp"
+#include "service_secret.hpp"
 #include "util/crypto.hpp"
 #include "util/jwt.hpp"
 #include "util/log.hpp"
@@ -56,7 +57,7 @@ std::string device_name_for(const std::string& tg_username, const std::string& t
 
 bool secret_matches(const std::string& expected, const std::string& provided) {
     if (expected.empty()) return false;
-    return crypto::constant_time_equal(crypto::sha256(expected), crypto::sha256(provided));
+    return crypto::constant_time_equal(service_secret::digest(expected), crypto::sha256(provided));
 }
 
 } // namespace detail

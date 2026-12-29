@@ -89,7 +89,8 @@ Decision decide(const std::string& actor, const nlohmann::json& subject_claims, 
 // пропускаются; пустая строка — пустой список (обмен выключен). Бросает
 // std::invalid_argument (ошибка старта): элемент без '=', пустое имя или
 // секрет, имя не из kPolicy, повтор имени, одинаковый секрет у двух actor'ов
-// (иначе actor определялся бы неоднозначно). Текст исключения секретов не
+// (иначе actor определялся бы неоднозначно), битый хеш. Секрет — открытый или
+// "sha256:<hex>" (service_secret.hpp). Текст исключения секретов не
 // содержит.
 std::vector<std::pair<std::string, std::string>> parse_secrets(const std::string& raw);
 

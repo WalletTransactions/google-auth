@@ -46,6 +46,7 @@
 #include "mcp_tokens.hpp"
 #include "net/tls.hpp"
 #include "redis_client.hpp"
+#include "service_secret.hpp"
 #include "telegram.hpp"
 #include "token_exchange.hpp"
 #include "util/crypto.hpp"
@@ -391,6 +392,12 @@ int main() {
         state.telegram_bot_username.erase(0, 1);
     }
     state.telegram_service_secret = env_or("TELEGRAM_SERVICE_SECRET", "");
+    try {
+        service_secret::digest(state.telegram_service_secret);
+    } catch (const std::exception& ex) {
+        applog::error(std::string("TELEGRAM_SERVICE_SECRET: ") + ex.what());
+        return 1;
+    }
     state.telegram_link_code_ttl_secs =
         env_u64("TELEGRAM_LINK_CODE_TTL_SECS", state.telegram_link_code_ttl_secs);
 

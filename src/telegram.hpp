@@ -62,7 +62,8 @@ std::string normalize_tg_user_id(const std::string& raw);
 std::string device_name_for(const std::string& tg_username, const std::string& tg_user_id);
 
 // Сравнение секрета за постоянное время и без утечки длины (сравниваются
-// sha256 обеих строк). Пустой expected — всегда false: незаданный секрет не
+// sha256 обеих строк). expected — секрет или его хеш, service_secret.hpp;
+// битый хеш — исключение, поэтому настройки проверяются при старте. Пустой expected — всегда false: незаданный секрет не
 // должен совпадать с пустым заголовком.
 bool secret_matches(const std::string& expected, const std::string& provided);
 
